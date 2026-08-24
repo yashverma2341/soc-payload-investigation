@@ -83,7 +83,6 @@ JSON Incident Case File
 
 | Rule ID | Level | Detection |
 |---|---:|---|
-| 100002 | 10 | Suspicious process execution from `/tmp` |
 | 100003 | 12 | Suspicious Bash execution from `/tmp` |
 | 100004 | 10 | `chmod` activity from `/tmp` |
 | 100005 | 8 | `curl` download activity from `/tmp` |
@@ -199,8 +198,10 @@ soc-payload-investigation/
 ├── config/
 │   ├── audit.rules
 │   └── wazuh-rules-install.md
-└── docs/
-    └── architecture.md
+├── docs/
+│   └── architecture.md
+└── examples/
+    └── incident-case-high.json
 ```
 
 ## Example Investigation
