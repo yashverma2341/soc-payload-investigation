@@ -45,6 +45,7 @@ Detailed architecture documentation is available in:
 
 ## Detection Chain
 
+```text
 Payload Download
        |
        v
@@ -76,18 +77,21 @@ Risk Assessment
        |
        v
 JSON Incident Case File
+```
 
 ## Custom Detection Rules
 
-| Rule ID | Level | Detection                               |
-| ------- | ----- | --------------------------------------- |
-| 100003  |    12 | Suspicious Bash execution from `/tmp`   |
-| 100004  |    10 | `chmod` activity from `/tmp`            |
-| 100005  |     8 | `curl` download activity from `/tmp`    |
-| 100006  |    14 | Correlated suspicious payload execution |
+| Rule ID | Level | Detection |
+|---|---:|---|
+| 100002 | 10 | Suspicious process execution from `/tmp` |
+| 100003 | 12 | Suspicious Bash execution from `/tmp` |
+| 100004 | 10 | `chmod` activity from `/tmp` |
+| 100005 | 8 | `curl` download activity from `/tmp` |
+| 100006 | 14 | Correlated suspicious payload execution |
 
-The detection chain is:
+The primary correlation chain is:
 
+```text
 100005 - Download
       |
       v
@@ -101,6 +105,7 @@ The detection chain is:
       |
       v
 HIGH SEVERITY ALERT
+```
 
 ## Investigation Capabilities
 
@@ -128,7 +133,7 @@ The investigation script collects and correlates:
 
 The resulting evidence is stored as a structured JSON incident case file under:
 
-/var/log/soc-investigations/
+`/var/log/soc-investigations/`
 
 ## MITRE ATT&CK Coverage
 
@@ -144,16 +149,20 @@ The investigation assigns a behavioral risk score based on the evidence collecte
 
 Current classification:
 
+```text
 0-2   LOW
 3-5   MEDIUM
 6-8   HIGH
 9+    CRITICAL
+```
 
 The current controlled scenario produces:
 
+```text
 Behavioral Severity: HIGH
 Risk Score: 7
 Final Risk: HIGH
+```
 
 The final assessment is included in the JSON incident case file.
 
@@ -163,7 +172,7 @@ Each investigation generates a unique incident ID and a structured JSON case fil
 
 Case files are stored locally under:
 
-/var/log/soc-investigations/
+`/var/log/soc-investigations/`
 
 The case file contains:
 
@@ -180,16 +189,25 @@ The case file contains:
 
 ## Project Structure
 
+```text
 soc-payload-investigation/
-├── soc-payload-investigate.sh
+├── .gitignore
+├── LICENSE
 ├── README.md
+├── local_rules.xml
+├── soc-payload-investigate.sh
+├── config/
+│   ├── audit.rules
+│   └── wazuh-rules-install.md
 └── docs/
     └── architecture.md
+```
 
 ## Example Investigation
 
 The controlled test scenario demonstrates the following execution chain:
 
+```text
 curl download
       |
       v
@@ -212,6 +230,7 @@ Correlation alert
       |
       v
 SOC investigation
+```
 
 The investigation produces evidence including:
 
