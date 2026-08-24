@@ -10,6 +10,9 @@ VT_API_KEY
 # Generated incident case files
 *.json
 
+# Sanitized example case file for documentation
+!examples/incident-case-high.json
+
 # Temporary files
 *.tmp
 *.swp
