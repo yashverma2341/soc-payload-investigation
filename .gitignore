@@ -1,0 +1,22 @@
+# Secrets and environment files
+.env
+*.env
+.env.*
+VT_API_KEY
+
+# Logs
+*.log
+
+# Generated incident case files
+*.json
+
+# Temporary files
+*.tmp
+*.swp
+*~
+
+# macOS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

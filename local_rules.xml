@@ -1,0 +1,57 @@
+<!-- Local rules -->
+
+<!-- Modify it at your will. -->
+<!-- Copyright (C) 2015, Wazuh Inc. -->
+
+<!-- Example -->
+<group name="local,syslog,sshd,">
+
+  <!--
+  Dec 10 01:02:02 host sshd[1234]: Failed none for root from 1.1.1.1 port 1066 ssh2
+  -->
+  <rule id="100001" level="5">
+    <if_sid>5716</if_sid>
+    <srcip>1.1.1.1</srcip>
+    <description>sshd: authentication failed from IP 1.1.1.1.</description>
+    <group>authentication_failed,pci_dss_10.2.4,pci_dss_10.2.5,</group>
+  </rule>
+<!--	
+  <rule id="100002" level="10">
+  <if_sid>80700</if_sid>
+  <field name="audit.cwd">/tmp</field>
+  <description>Suspicious process execution from /tmp directory.</description>
+  <group>process_execution,suspicious_activity,</group>
+  </rule>
+-->
+  <rule id="100003" level="12">
+   <if_sid>80700</if_sid>
+   <field name="audit.cwd">^/tmp$</field>
+   <field name="audit.execve.a0">^/bin/bash$</field>
+   <field name="audit.execve.a1">^\./</field>
+   <description>Suspicious executable launched from /tmp directory.</description>
+   <group>process_execution,suspicious_activity,</group>
+  </rule>
+
+  <rule id="100004" level="10">
+   <if_sid>80700</if_sid>
+   <field name="audit.cwd">^/tmp$</field>
+   <field name="audit.command">^chmod$</field>
+   <description>File permission changed using chmod in /tmp.</description>
+   <group>file_permissions,process_execution,suspicious_activity,</group>
+  </rule>
+
+  <rule id="100005" level="8">
+   <if_sid>80700</if_sid>
+   <field name="audit.cwd">^/tmp$</field>
+   <field name="audit.command">^curl$</field>
+   <description>File downloaded using curl from /tmp directory.</description>
+   <group>file_download,process_execution,suspicious_activity</group>
+  </rule>
+
+  <rule id="100006" level="14">
+   <if_sid>100003</if_sid>
+   <description>High-confidence suspicious downloaded payload executed from /tmp.</description>
+   <group>correlation,suspicious_activity,process_execution,</group>
+ </rule>
+
+</group>
