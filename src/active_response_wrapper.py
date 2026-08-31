@@ -13,10 +13,20 @@ def log(message):
     with open(LOG_FILE, "a") as f:
         f.write(f"{datetime.now().isoformat()} {message}\n")
 
-
 def main():
-    raw_input = sys.stdin.read()
+    import select
+    import os
+
+    raw_input = ""
+    if select.select([sys.stdin], [], [], 2.0)[0]:
+        raw_input = os.read(sys.stdin.fileno(), 65536).decode(errors="replace")
+    else:
+        raw_input = "(no stdin received within timeout)"
+
     log(f"Active-response triggered. Raw input: {raw_input[:200]}")
+
+    import time
+    time.sleep(2)
 
     result = subprocess.run(
         [VENV_PYTHON, MAIN_SCRIPT],

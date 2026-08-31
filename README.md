@@ -44,3 +44,32 @@ Produces a structured JSON case file under `/var/log/soc-investigations/`.
 - Trigger this automatically via Wazuh active-response instead of running it manually
 - Hand off the generated case file to TheHive / Shuffle for SOAR-driven response
 - Express detection logic as Sigma rules with CI validation
+
+## Active-response setup (automatic triggering)
+
+The investigation pipeline runs automatically when rule 100006 fires, via Wazuh active-response.
+
+1. Copy `src/active_response_wrapper.py` to `/var/ossec/active-response/bin/soc-investigate.py`
+   (owned `root:wazuh`, permissions `750`)
+2. Add to `/var/ossec/etc/ossec.conf`:
+```xml
+   <command>
+     <name>soc-investigate</name>
+     <executable>soc-investigate.py</executable>
+     <timeout_allowed>no</timeout_allowed>
+   </command>
+   <active-response>
+     <command>soc-investigate</command>
+     <location>server</location>
+     <rules_id>100006</rules_id>
+   </active-response>
+```
+   Note: `<location>server</location>` is required — `local` routes the command to the
+   *alerting agent* rather than the manager, which silently fails since the pipeline
+   (Python env, SSH keys, alerts.json access) only exists on the manager.
+3. Restart: `sudo systemctl restart wazuh-manager`
+
+Known limitation: a short delay (2s) is built into the wrapper before running the
+investigation, to avoid a race condition where alerts.json hasn't been flushed to disk
+yet when active-response fires. A more robust fix would be retrying the correlation
+lookup instead of a fixed sleep.
