@@ -1,83 +1,42 @@
 # SOC Payload Investigation & Detection Pipeline
 
-A Linux-based SOC detection and investigation project using Wazuh, Auditd, and a custom Bash investigation framework.
+An end-to-end SOC detection, correlation, and automated investigation pipeline built on Wazuh and Auditd — evolved from a bash proof-of-concept into a modular, automatically-triggered Python system.
+
+## Project evolution
+
+This repo shows the project growing in three stages, each preserved in the history:
+
+1. **Bash MVP** (`legacy-bash/`) — the original working detection + investigation script.
+2. **Python rewrite** (`src/`) — a modular rewrite fixing real bugs found in the bash version (see below), with proper error handling and testable components.
+3. **Automated triggering** — the Python pipeline now runs automatically via Wazuh active-response the instant a correlation alert fires, with zero manual steps.
 
 ## Overview
 
-This project demonstrates an end-to-end SOC workflow for detecting and investigating a suspicious payload execution chain on a Linux endpoint.
+The pipeline detects and investigates a suspicious payload execution chain on a Linux endpoint:
 
-The pipeline correlates:
-
-1. Payload download
-2. File permission modification
-3. Payload execution from `/tmp`
-4. Process identification
-5. File enrichment
-6. Static payload analysis
-7. IOC extraction
-8. Threat intelligence enrichment
-9. MITRE ATT&CK mapping
-10. Risk assessment
-11. Automated JSON incident case-file generation
-
-The project is designed as a controlled defensive security lab using intentionally benign test payloads.
+1. Payload download (`curl` from `/tmp`)
+2. File permission change (`chmod +x`)
+3. Payload execution
+4. Correlation across all three (by filename + parent process ID)
+5. Remote enrichment (SHA-256 hash, file type, content) via SSH
+6. Static payload analysis + IOC extraction
+7. VirusTotal threat intelligence lookup
+8. MITRE ATT&CK mapping
+9. Risk scoring
+10. Structured JSON incident case file — generated automatically, no manual steps
 
 ## Architecture
 
-The system uses Auditd for endpoint process telemetry and Wazuh for log collection, detection, and correlation.
-
-The main components are:
-
-- Linux endpoint
-- Auditd
-- Wazuh Agent
-- Wazuh Manager
-- Custom Wazuh rules
-- SOC investigation script
-- IOC extraction
-- VirusTotal enrichment
-- MITRE ATT&CK mapping
-- JSON incident case files
-
-Detailed architecture documentation is available in:
-
-`docs/architecture.md`
-
-## Detection Chain
-
-```text
-Payload Download
-       |
-       v
-Permission Modification
-       |
-       v
-Payload Execution
-       |
-       v
-Auditd
-       |
-       v
-Wazuh
-       |
-       v
-Custom Detection Rules
-       |
-       v
-Correlation Rule
-       |
-       v
-SOC Investigation Script
-       |
-       v
-Evidence Collection
-       |
-       v
-Risk Assessment
-       |
-       v
-JSON Incident Case File
-```
+- `soc-server` — Wazuh manager, indexer, dashboard; runs the Python investigation pipeline
+- `yash_v` — Wazuh agent; where the payload is downloaded and executed
+alerts.py -> reads and filters Wazuh's alerts.json
+parser.py -> extracts structured fields from a download alert
+correlate.py -> matches chmod + execution events to a download (by filename + PPID)
+remote.py -> SSH (via paramiko) into the victim endpoint for hash/type/content
+scoring.py -> static payload scanning, risk scoring, MITRE ATT&CK mapping
+threat_intel.py -> VirusTotal hash lookup
+main.py -> orchestrates the above into one JSON incident case file
+active_response_wrapper.py -> Wazuh active-response entrypoint; triggers main.py automatically
 
 ## Custom Detection Rules
 
@@ -88,65 +47,71 @@ JSON Incident Case File
 | 100005 | 8 | `curl` download activity from `/tmp` |
 | 100006 | 14 | Correlated suspicious payload execution |
 
-The primary correlation chain is:
+## Why the Python rewrite
 
-```text
-100005 - Download
-      |
-      v
-100004 - Permission Change
-      |
-      v
-100003 - Execution
-      |
-      v
-100006 - Correlation
-      |
-      v
-HIGH SEVERITY ALERT
+A review of the original bash script surfaced real issues, fixed in the rewrite:
+
+- **Log-noise false correlation.** The bash version matched the *most recent* chmod/execution alert. On a live system, unrelated chmod events (e.g. Ubuntu's `update-notifier`) can land in `/tmp` and get mismatched to the wrong investigation. The rewrite matches on filename + PPID together.
+- **Fragile positional argument parsing.** The bash script assumed the download URL always sat at a fixed argument index (`a3`). Replaying the same attack chain with a slightly different `curl` invocation put the URL at `a4` instead. The rewrite finds the URL by pattern, not position.
+- **Hardcoded config.** Endpoint IP, SSH user, and the VirusTotal API key were hardcoded. Now loaded from a gitignored `.env` file (see `.env.example`).
+- **No error handling on network/SSH calls.** Failures previously produced silent empty variables that propagated into the report as if they were real findings. The rewrite returns explicit error states.
+
+## Setup
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # then fill in real values
 ```
 
-## Investigation Capabilities
+## Usage
 
-The investigation script collects and correlates:
+Manual run:
+```bash
+python3 src/main.py
+```
 
-- Payload filename
-- Download source
-- Download timestamp
-- Permission-change timestamp
-- Execution timestamp
-- PID and PPID
-- Executable
-- Command
-- Working directory
-- Parent-process status
-- File metadata
-- SHA-256 hash
-- Static payload indicators
-- IP addresses
-- URLs
-- Domains
-- Threat intelligence
-- MITRE ATT&CK techniques
-- Risk score
+Automatic (recommended): see **Active-response setup** below — the pipeline runs itself when rule 100006 fires.
 
-The resulting evidence is stored as a structured JSON incident case file under:
+Produces a structured JSON case file under `/var/log/soc-investigations/`.
 
-`/var/log/soc-investigations/`
+## Active-response setup (automatic triggering)
+
+1. Copy `src/active_response_wrapper.py` to `/var/ossec/active-response/bin/soc-investigate.py`
+   (owned `root:wazuh`, permissions `750`)
+2. Add to `/var/ossec/etc/ossec.conf`:
+```xml
+   <command>
+     <name>soc-investigate</name>
+     <executable>soc-investigate.py</executable>
+     <timeout_allowed>no</timeout_allowed>
+   </command>
+   <active-response>
+     <command>soc-investigate</command>
+     <location>server</location>
+     <rules_id>100006</rules_id>
+   </active-response>
+```
+   Note: `<location>server</location>` is required — `local` routes the command to the
+   *alerting agent* rather than the manager, which silently fails since the pipeline
+   (Python env, SSH keys, alerts.json access) only exists on the manager. This took a full
+   debugging session (strace on wazuh-analysisd, socket inspection, log correlation) to
+   track down — documented as a good example of systematic debugging under `docs/` (legacy).
+3. Restart: `sudo systemctl restart wazuh-manager`
+
+**Known limitation:** a short delay (2s) is built into the wrapper before running the
+investigation, to avoid a race condition where `alerts.json` hasn't flushed to disk yet
+when active-response fires. A more robust fix would retry the correlation lookup instead
+of a fixed sleep.
 
 ## MITRE ATT&CK Coverage
-
-The current detection scenario maps observed behavior to:
 
 - T1105 - Ingress Tool Transfer
 - T1222.002 - File and Directory Permissions Modification
 - T1059.004 - Command and Scripting Interpreter: Unix Shell
 
 ## Risk Assessment
-
-The investigation assigns a behavioral risk score based on the evidence collected.
-
-Current classification:
 
 ```text
 0-2   LOW
@@ -155,127 +120,40 @@ Current classification:
 9+    CRITICAL
 ```
 
-The current controlled scenario produces:
+## Security Considerations
 
-```text
-Behavioral Severity: HIGH
-Risk Score: 7
-Final Risk: HIGH
-```
-
-The final assessment is included in the JSON incident case file.
-
-## Incident Case Files
-
-Each investigation generates a unique incident ID and a structured JSON case file.
-
-Case files are stored locally under:
-
-`/var/log/soc-investigations/`
-
-The case file contains:
-
-- Incident information
-- Host information
-- Payload information
-- Investigation timeline
-- Process information
-- Parent-process information
-- MITRE ATT&CK techniques
-- Risk scoring
-- Indicators of compromise
-- Threat-intelligence results
+Test payloads are intentionally benign, built for a controlled lab. Static analysis never executes the captured payload during investigation. Threat intelligence is an enrichment signal, not a sole determinant of severity.
 
 ## Project Structure
 
 ```text
 soc-payload-investigation/
-├── .gitignore
-├── LICENSE
-├── README.md
-├── local_rules.xml
-├── soc-payload-investigate.sh
-├── config/
-│   ├── audit.rules
-│   └── wazuh-rules-install.md
-├── docs/
-│   └── architecture.md
-└── examples/
-    └── incident-case-high.json
+├── src/                          # Python pipeline (current)
+│   ├── alerts.py
+│   ├── parser.py
+│   ├── correlate.py
+│   ├── remote.py
+│   ├── scoring.py
+│   ├── threat_intel.py
+│   ├── main.py
+│   └── active_response_wrapper.py
+├── legacy-bash/                  # Original bash MVP
+│   ├── soc-payload-investigate.sh
+│   ├── local_rules.xml
+│   ├── config/
+│   ├── docs/
+│   └── examples/
+├── requirements.txt
+├── .env.example
+└── README.md
 ```
 
-## Example Investigation
+## What's next
 
-The controlled test scenario demonstrates the following execution chain:
-
-```text
-curl download
-      |
-      v
-/tmp/scenario-b-downloaded.sh
-      |
-      v
-chmod +x
-      |
-      v
-bash execution
-      |
-      v
-Auditd telemetry
-      |
-      v
-Wazuh detection
-      |
-      v
-Correlation alert
-      |
-      v
-SOC investigation
-```
-
-The investigation produces evidence including:
-
-- Payload hash
-- Process information
-- Execution timeline
-- File metadata
-- IOCs
-- MITRE ATT&CK techniques
-- Threat-intelligence status
-- Risk assessment
-
-## Security Considerations
-
-The payloads used in this project are intentionally benign and are designed for a controlled security laboratory environment.
-
-The investigation performs static payload analysis without executing the captured payload during analysis.
-
-Threat intelligence is treated as an additional enrichment source and does not independently determine the final incident severity.
+- SOAR handoff: feed case files into TheHive / Shuffle for automated response
+- Express detection logic as Sigma rules with CI validation
+- Retry-based correlation lookup instead of fixed sleep (see Known limitation above)
 
 ## Technologies
 
-- Linux
-- Bash
-- Wazuh
-- Auditd
-- jq
-- SSH
-- VirusTotal API
-- MITRE ATT&CK
-
-## Project Goal
-
-The goal of this project is to demonstrate practical SOC capabilities including:
-
-- Endpoint telemetry analysis
-- Detection engineering
-- Event correlation
-- Process investigation
-- File analysis
-- IOC extraction
-- Threat intelligence enrichment
-- MITRE ATT&CK mapping
-- Risk assessment
-- Incident documentation
-
-The project demonstrates how raw endpoint telemetry can be transformed into structured security evidence and an actionable incident case file.
+Linux, Python, Bash, Wazuh, Auditd, paramiko, requests, VirusTotal API, MITRE ATT&CK
